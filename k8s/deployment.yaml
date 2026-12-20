@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quakewatch
+  namespace: quakewatch
+  labels:
+    app.kubernetes.io/name: &app quakewatch-app
+    app.kubernetes.io/version: &version v1.0.1
+
+spec:
+  # HPA owns the replica count; setting replicas here would reset it on apply.
+  selector:
+    matchLabels:
+        app.kubernetes.io/name: *app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: *app
+        app.kubernetes.io/version: *version
+    spec:
+      restartPolicy:  Always # Default
+      containers:
+      - name: *app
+        image: alextsi037/quakewatch_app:v1.0.1
+        # Override the image's app.py command so Flask reads the ConfigMap settings.
+        command: ["python", "-m", "flask", "run"]
+        envFrom:
+          - configMapRef:
+              name: quakewatch-config
+        resources:
+          requests:
+            memory: "128Mi"
+            # HPA measures CPU utilization against this request, not the limit.
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        # Readiness removes unhealthy Pods from Service traffic; liveness restarts them.
+        readinessProbe:
+          httpGet:
+            port: http
+            path: /health
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
+          successThreshold: 1
+        livenessProbe:
+          httpGet:
+            port: http
+            path: /health
+          initialDelaySeconds: 5
+          periodSeconds: 15
+          timeoutSeconds: 2
+          failureThreshold: 3
+          successThreshold: 1            
+        ports:
+          - name: http
+            containerPort: 5000

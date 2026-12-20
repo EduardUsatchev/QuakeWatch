@@ -1,0 +1,23 @@
+# Legacy standalone example, excluded from Kustomize and not managed by the HPA.
+# Use deployment.yaml for the complete setup; this example lacks its named http port and ConfigMap.
+apiVersion: v1
+kind: Pod
+metadata:
+  namespace: quakewatch
+  name: quakewatch
+  labels:
+    app.kubernetes.io/name: &app quakewatch-app
+    app.kubernetes.io/version: &version v1.0.1
+spec:
+  containers:
+  - name: *app
+    image: alextsi037/quakewatch_app:v1.0.1
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "512Mi"
+        cpu: "500m"
+    ports:
+      - containerPort: 80

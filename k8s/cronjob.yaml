@@ -1,0 +1,32 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: quakewatch-healthcheck
+  namespace: quakewatch
+  labels:
+    app.kubernetes.io/name: quakewatch-healthcheck
+spec:
+  schedule: "* * * * *" # Check once per minute.
+  # Skip a scheduled run if the previous check is still running.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: quakewatch-healthcheck
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: healthcheck
+              image: curlimages/curl:8.12.1
+              command: ["curl"]
+              args:
+                - "-fsS"
+                - "--max-time"
+                - "10"
+                # Same-namespace Service DNS checks the traffic path, not every replica.
+                - "http://quakewatch:80/health"
