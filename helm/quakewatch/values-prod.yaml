@@ -1,0 +1,8 @@
+# Production exposure and scaling, matching k8s/ manifests.
+service:
+  type: NodePort
+  nodePort: 30080
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
