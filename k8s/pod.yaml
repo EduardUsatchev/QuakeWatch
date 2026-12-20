@@ -1,3 +1,5 @@
+# Legacy standalone example, excluded from Kustomize and not managed by the HPA.
+# Use deployment.yaml for the complete setup; this example lacks its named http port and ConfigMap.
 apiVersion: v1
 kind: Pod
 metadata:

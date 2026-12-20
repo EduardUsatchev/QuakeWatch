@@ -6,7 +6,8 @@ metadata:
   labels:
     app.kubernetes.io/name: quakewatch-healthcheck
 spec:
-  schedule: "* * * * *"
+  schedule: "* * * * *" # Check once per minute.
+  # Skip a scheduled run if the previous check is still running.
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -27,4 +28,5 @@ spec:
                 - "-fsS"
                 - "--max-time"
                 - "10"
+                # Same-namespace Service DNS checks the traffic path, not every replica.
                 - "http://quakewatch:80/health"

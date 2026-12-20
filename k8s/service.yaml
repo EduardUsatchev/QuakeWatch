@@ -7,11 +7,13 @@ metadata:
     app.kubernetes.io/name: quakewatch-app
 spec:
   type: NodePort
+  # Must match the Deployment's Pod labels to discover its replicas.
   selector:
     app.kubernetes.io/name: quakewatch-app
   ports:
   - port: 80
-    targetPort: 5000
+    # Resolves to the named container port in the Deployment (5000).
+    targetPort: http
     protocol: TCP
-    nodePort: 30080 # optional will be assign automaticlly 
+    nodePort: 30080 # External access via a reachable node IP; firewall rules must allow it.
     name: app

@@ -90,6 +90,68 @@ docker run -d \
   DOCKERHUB_USERNAME/quakewatch:v1.0.1
 ```
 
+## Run Using Kubernetes
+
+See [the Kubernetes README](k8s/README.md) for each manifest's purpose and how
+the resources work together.
+
+Use a cluster with Metrics Server (or another provider of `metrics.k8s.io`)
+and access to the published image `alextsi037/quakewatch_app:v1.0.1`.
+Check that CPU metrics are available:
+
+```bash
+kubectl top nodes
+```
+
+Apply the namespace, ConfigMap, Deployment, Service, HPA, and health-check CronJob:
+
+```bash
+kubectl apply -k k8s/
+kubectl -n quakewatch rollout status deployment/quakewatch
+kubectl -n quakewatch get pods,svc,hpa
+```
+
+Use `-k`, not `-f k8s/`: the Kustomize resource list excludes `pod.yaml`,
+which is a standalone example outside the Deployment and HPA. If you previously
+created that example Pod, remove it with `kubectl -n quakewatch delete pod quakewatch`
+so the Service only routes to Deployment-managed Pods.
+
+The Service exposes port 80 inside the cluster and NodePort 30080 on reachable
+nodes, forwarding to the Deployment's named `http` port (5000). Open
+`http://<node-ip>:30080`, or use a local tunnel:
+
+```bash
+kubectl -n quakewatch port-forward service/quakewatch 8080:80
+```
+
+Then visit `http://localhost:8080` or check `http://localhost:8080/health`.
+The existing CronJob checks `http://quakewatch:80/health` through this Service.
+
+The HPA manages 3–10 replicas, targeting average CPU utilization of 70% of
+each Pod's 100m CPU request. The Deployment omits `replicas` so subsequent
+applies do not reset the HPA's replica count. Metrics can take a few minutes
+to appear; inspect them with:
+
+```bash
+kubectl -n quakewatch top pods
+kubectl -n quakewatch describe hpa quakewatch
+```
+
+`quakewatch-config` supplies Flask CLI settings to the Deployment, including
+binding to `0.0.0.0:5000` with debug disabled. The Kubernetes command uses
+Flask's CLI to consume these settings with the existing image. Keep
+`FLASK_RUN_PORT` aligned with the Deployment's container port. After editing
+the ConfigMap, apply and restart the Pods to reload environment variables:
+
+```bash
+kubectl apply -k k8s/
+kubectl -n quakewatch rollout restart deployment/quakewatch
+kubectl -n quakewatch rollout status deployment/quakewatch
+```
+
+Kubernetes container logs under `/app/logs` are ephemeral. This setup still
+uses Flask's development server and is intended for educational use.
+
 ## Container Configuration
 
 | Property | Value |
