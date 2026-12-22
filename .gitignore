@@ -9,15 +9,15 @@ __pycache__/
 htmlcov/
 
 # Virtual environments and build outputs
-/venv/
-/.venv/
-/build/
-/dist/
+venv/
+.venv/
+build/
+dist/
 *.egg-info/
 
 # Flask runtime files and local configuration
-/logs/
-/instance/
+logs/
+instance/
 .env
 .env.*
 !.env.example
@@ -26,7 +26,7 @@ htmlcov/
 /.aws/
 
 # Local editor and operating system files
-/.idea/
-/.vscode/
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
