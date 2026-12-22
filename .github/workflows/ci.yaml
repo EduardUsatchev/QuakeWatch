@@ -14,7 +14,7 @@ on:
   # Allow manual execution from GitHub Actions.
   workflow_dispatch:
 
-  # Allow release.yml to reuse this workflow.
+  # Allow release.yaml to reuse this workflow.
   workflow_call:
 
 # CI does not need to modify the repository.

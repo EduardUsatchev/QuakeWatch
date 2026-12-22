@@ -1,7 +1,7 @@
 name: Promote Application
 
 on:
-  # Called automatically by release.yml for development.
+  # Called automatically by release.yaml for development.
   workflow_call:
     inputs:
       version:

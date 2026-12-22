@@ -1,7 +1,7 @@
 name: Docker Publish
 
 on:
-  # This workflow is called by release.yml.
+  # This workflow is called by release.yaml.
   workflow_call:
     inputs:
       version:

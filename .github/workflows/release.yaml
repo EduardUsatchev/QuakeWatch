@@ -53,7 +53,7 @@ jobs:
     name: Continuous Integration
     needs: prepare
 
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/ci.yaml
 
   # ------------------------------------------
   # Publish container image
@@ -63,7 +63,7 @@ jobs:
     name: Docker Release
     needs: ci
 
-    uses: ./.github/workflows/docker-publish.yml
+    uses: ./.github/workflows/docker-publish.yaml
 
     with:
       version: ${{ github.ref_name }}
@@ -79,7 +79,7 @@ jobs:
     name: Helm Release
     needs: docker
 
-    uses: ./.github/workflows/helm-publish.yml
+    uses: ./.github/workflows/helm-publish.yaml
 
     with:
       version: ${{ github.ref_name }}
@@ -124,7 +124,7 @@ jobs:
     name: Promote to Development
     needs: release
 
-    uses: ./.github/workflows/promote.yml
+    uses: ./.github/workflows/promote.yaml
 
     with:
       version: ${{ github.ref_name }}
