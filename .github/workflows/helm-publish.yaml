@@ -1,0 +1,103 @@
+name: Helm Publish
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Application release version
+        required: true
+        type: string
+
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  APP_VERSION: ${{ inputs.version }}
+  CHART_PATH: helm/quakewatch
+  REGISTRY: registry-1.docker.io
+  OCI_REPOSITORY: oci://registry-1.docker.io/alextsi037
+
+jobs:
+
+  publish:
+    name: Publish Helm Chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      # Docker image version: v1.2.0
+      # Helm chart version:   1.2.0
+      - name: Calculate chart version
+        run: |
+          echo "CHART_VERSION=${APP_VERSION#v}" \
+            >> "$GITHUB_ENV"
+
+      # Validate both environment configurations.
+      - name: Validate chart
+        run: |
+          for ENVIRONMENT in dev prod; do
+
+            helm lint "$CHART_PATH" \
+              -f "$CHART_PATH/values-$ENVIRONMENT.yaml" \
+              --set-string image.tag="$APP_VERSION"
+
+            helm template quakewatch "$CHART_PATH" \
+              -f "$CHART_PATH/values-$ENVIRONMENT.yaml" \
+              --set-string image.tag="$APP_VERSION"
+
+          done
+
+      # Package the chart with the released image version.
+      - name: Package Helm chart
+        run: |
+          mkdir -p dist
+
+          helm package "$CHART_PATH" \
+            --version "$CHART_VERSION" \
+            --app-version "$APP_VERSION" \
+            --destination dist/
+
+      # Helm uses OCI authentication for Docker Hub.
+      - name: Authenticate with registry
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" |
+            helm registry login "$REGISTRY" \
+              --username "$DOCKERHUB_USERNAME" \
+              --password-stdin
+
+      - name: Publish Helm package
+        run: |
+          helm push \
+            "dist/quakewatch-$CHART_VERSION.tgz" \
+            "$OCI_REPOSITORY"
+
+      - name: Verify published chart
+        run: |
+          helm show chart \
+            "$OCI_REPOSITORY/quakewatch" \
+            --version "$CHART_VERSION"
+
+      - name: Release summary
+        run: |
+          echo "### Published Helm chart" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "\`$OCI_REPOSITORY/quakewatch:$CHART_VERSION\`" \
+            >> "$GITHUB_STEP_SUMMARY"

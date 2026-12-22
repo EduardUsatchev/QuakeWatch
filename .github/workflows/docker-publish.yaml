@@ -1,0 +1,198 @@
+name: Docker Publish
+
+on:
+  # This workflow is called by release.yml.
+  workflow_call:
+    inputs:
+      version:
+        description: Application release version
+        required: true
+        type: string
+
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: docker.io/alextsi037/quakewatch_app
+  VERSION: ${{ inputs.version }}
+
+jobs:
+
+  # ------------------------------------------
+  # Build and validate each architecture
+  # ------------------------------------------
+
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: true
+
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build one architecture on its native runner.
+      # Load the result into the local Docker engine.
+      - name: Build release image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+
+          push: false
+          load: true
+
+          tags: quakewatch:${{ matrix.arch }}
+
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+          # OCI metadata provides traceability.
+          labels: |
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      # Validate the actual image that will be published.
+      - name: Smoke test
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker run -d \
+            --name quakewatch-release \
+            -p 127.0.0.1:5000:5000 \
+            "quakewatch:$ARCH" \
+            python -m flask --app app:create_app run \
+            --host=0.0.0.0 --port=5000
+
+          curl --fail \
+            --retry 10 \
+            --retry-connrefused \
+            --retry-delay 3 \
+            --max-time 5 \
+            http://localhost:5000/health
+
+      - name: Print logs on failure
+        if: failure()
+        run: docker logs quakewatch-release || true
+
+      - name: Cleanup test container
+        if: always()
+        run: docker rm -f quakewatch-release || true
+
+      # Fail the release if HIGH or CRITICAL
+      # vulnerabilities are detected.
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: quakewatch:${{ matrix.arch }}
+          scan-type: image
+          scanners: vuln
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      # Export the exact image that passed validation.
+      # Do not rebuild it in the publishing job.
+      - name: Export validated image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker save "quakewatch:$ARCH" \
+            | gzip > "image-$ARCH.tar.gz"
+
+      # Transfer the image between isolated runners.
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  # ------------------------------------------
+  # Publish only after both builds pass
+  # ------------------------------------------
+
+  publish:
+    name: Publish Multi-platform Image
+    needs: build
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Download validated images
+        uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Only the publishing job receives registry credentials.
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Load validated images
+        run: |
+          docker load -i images/image-amd64.tar.gz
+          docker load -i images/image-arm64.tar.gz
+
+      # Publish temporary architecture-specific tags.
+      - name: Publish architecture images
+        run: |
+          for ARCH in amd64 arm64; do
+
+            TARGET="$IMAGE_NAME:build-$GITHUB_RUN_ID-$ARCH"
+
+            docker tag "quakewatch:$ARCH" "$TARGET"
+            docker push "$TARGET"
+
+          done
+
+      # Combine both architectures under one release tag.
+      - name: Publish multi-platform manifest
+        run: |
+          docker buildx imagetools create \
+            --tag "$IMAGE_NAME:$VERSION" \
+            "$IMAGE_NAME:build-$GITHUB_RUN_ID-amd64" \
+            "$IMAGE_NAME:build-$GITHUB_RUN_ID-arm64"
+
+      - name: Inspect published image
+        run: |
+          docker buildx imagetools inspect \
+            "$IMAGE_NAME:$VERSION"
+
+      - name: Release summary
+        run: |
+          echo "### Published container image" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "\`$IMAGE_NAME:$VERSION\`" \
+            >> "$GITHUB_STEP_SUMMARY"

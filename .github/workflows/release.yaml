@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  # Only version tags trigger a release.
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+  # Never interrupt an artifact publishing process.
+  cancel-in-progress: false
+
+jobs:
+
+  # ------------------------------------------
+  # Validate release request
+  # ------------------------------------------
+
+  prepare:
+    name: Validate Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate semantic version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      # Prevent releasing unmerged feature branches.
+      - name: Verify commit belongs to main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+
+  # ------------------------------------------
+  # Reuse CI against the release commit
+  # ------------------------------------------
+
+  ci:
+    name: Continuous Integration
+    needs: prepare
+
+    uses: ./.github/workflows/ci.yml
+
+  # ------------------------------------------
+  # Publish container image
+  # ------------------------------------------
+
+  docker:
+    name: Docker Release
+    needs: ci
+
+    uses: ./.github/workflows/docker-publish.yml
+
+    with:
+      version: ${{ github.ref_name }}
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # ------------------------------------------
+  # Publish Helm chart
+  # ------------------------------------------
+
+  helm:
+    name: Helm Release
+    needs: docker
+
+    uses: ./.github/workflows/helm-publish.yml
+
+    with:
+      version: ${{ github.ref_name }}
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # ------------------------------------------
+  # Create official GitHub release
+  # ------------------------------------------
+
+  release:
+    name: Create GitHub Release
+    needs: helm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    # Only this job needs to write releases.
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "QuakeWatch $GITHUB_REF_NAME" \
+            --generate-notes
+
+  # ------------------------------------------
+  # Automatically request development promotion
+  # ------------------------------------------
+
+  deploy-dev:
+    name: Promote to Development
+    needs: release
+
+    uses: ./.github/workflows/promote.yml
+
+    with:
+      version: ${{ github.ref_name }}
+      target: dev
+
+    secrets:
+      GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
