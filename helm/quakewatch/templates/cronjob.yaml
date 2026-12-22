@@ -1,0 +1,33 @@
+{{- if .Values.healthcheck }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "quakewatch.fullname" . | trunc 40 | trimSuffix "-" }}-healthcheck
+  labels:
+    {{- include "quakewatch.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.healthcheck.schedule | quote }}
+  # Skip a scheduled run if the previous check is still running.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: quakewatch-healthcheck
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: healthcheck
+              image: {{ .Values.healthcheck.image | quote }}
+              command: ["curl"]
+              args:
+                - "-fsS"
+                - "--max-time"
+                - "10"
+                # Same-namespace Service DNS checks the traffic path, not every replica.
+                - "http://{{ include "quakewatch.fullname" . }}:{{ .Values.service.port }}/health"
+{{- end }}

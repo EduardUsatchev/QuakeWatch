@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "quakewatch.fullname" . }}-test-connection"
+  labels:
+    {{- include "quakewatch.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  containers:
+    {{- if .Values.healthcheck }}
+    - name: healthcheck
+      image: {{ .Values.healthcheck.image | quote }}
+      command: ["curl"]
+      args: ["-fsS", "--max-time", "10", "http://{{ include "quakewatch.fullname" . }}:{{ .Values.service.port }}/health"]
+    {{- else }}
+    - name: wget
+      image: busybox
+      command: ["wget"]
+      args: ['{{ include "quakewatch.fullname" . }}:{{ .Values.service.port }}']
+    {{- end }}
+  restartPolicy: Never

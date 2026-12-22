@@ -152,6 +152,26 @@ kubectl -n quakewatch rollout status deployment/quakewatch
 Kubernetes container logs under `/app/logs` are ephemeral. This setup still
 uses Flask's development server and is intended for educational use.
 
+## Run Using Helm
+
+A chart matching the Kubernetes manifests is available in
+[`helm/quakewatch`](helm/quakewatch/README.md), with installation, customization,
+and validation instructions. For a fresh deployment:
+
+```bash
+helm upgrade --install quakewatch helm/quakewatch \
+  --namespace quakewatch --create-namespace --wait \
+  -f helm/quakewatch/values-prod.yaml
+helm test quakewatch --namespace quakewatch
+```
+
+Use `values-dev.yaml` instead for one replica with a ClusterIP Service and no
+autoscaling. `values.yaml` contains shared QuakeWatch defaults; both environment files
+only override deployment policy.
+
+For an existing Kustomize deployment, read the chart's migration notes first to
+avoid resource ownership and NodePort conflicts.
+
 ## Container Configuration
 
 | Property | Value |

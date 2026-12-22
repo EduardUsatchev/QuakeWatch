@@ -1,0 +1,196 @@
+---
+# Source: quakewatch/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: release-name-quakewatch-config
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+data:
+  FLASK_APP: "app:create_app"
+  FLASK_DEBUG: "0"
+  FLASK_RUN_HOST: "0.0.0.0"
+  FLASK_RUN_PORT: "5000"
+
+---
+# Source: quakewatch/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: release-name-quakewatch
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: NodePort
+  ports:
+    - port: 80
+      nodePort: 30080
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+
+---
+# Source: quakewatch/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-name-quakewatch
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quakewatch
+      app.kubernetes.io/instance: release-name
+  template:
+    metadata:
+      annotations:
+        checksum/config: f0053d25843652b6bc4cc821e4fef66c8bee7ade8840a228489ae36beb97436a
+      labels:
+        helm.sh/chart: quakewatch-0.1.0
+        app.kubernetes.io/name: quakewatch
+        app.kubernetes.io/instance: release-name
+        app.kubernetes.io/version: "v1.0.1"
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      serviceAccountName: default
+      containers:
+        - name: quakewatch
+          image: "alextsi037/quakewatch_app:v1.0.1"
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "flask", "run"]
+          envFrom:
+            - configMapRef:
+                name: release-name-quakewatch-config
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            successThreshold: 1
+            timeoutSeconds: 2
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 2
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+
+---
+# Source: quakewatch/templates/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: release-name-quakewatch
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: release-name-quakewatch
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+# Source: quakewatch/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: release-name-quakewatch-healthcheck
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  schedule: "* * * * *"
+  # Skip a scheduled run if the previous check is still running.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: quakewatch-healthcheck
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: healthcheck
+              image: "curlimages/curl:8.12.1"
+              command: ["curl"]
+              args:
+                - "-fsS"
+                - "--max-time"
+                - "10"
+                # Same-namespace Service DNS checks the traffic path, not every replica.
+                - "http://release-name-quakewatch:80/health"
+---
+# Source: quakewatch/templates/tests/test-connection.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "release-name-quakewatch-test-connection"
+  labels:
+    helm.sh/chart: quakewatch-0.1.0
+    app.kubernetes.io/name: quakewatch
+    app.kubernetes.io/instance: release-name
+    app.kubernetes.io/version: "v1.0.1"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  containers:
+    - name: healthcheck
+      image: "curlimages/curl:8.12.1"
+      command: ["curl"]
+      args: ["-fsS", "--max-time", "10", "http://release-name-quakewatch:80/health"]
+  restartPolicy: Never
+

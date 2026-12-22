@@ -1,0 +1,8 @@
+# Development policy: one replica, internal access, no autoscaling.
+replicaCount: 1
+
+service:
+  type: ClusterIP
+
+autoscaling:
+  enabled: false
