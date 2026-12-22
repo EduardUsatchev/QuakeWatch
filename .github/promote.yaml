@@ -1,0 +1,140 @@
+name: Promote Application
+
+on:
+  # Called automatically by release.yml for development.
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+      target:
+        required: true
+        type: string
+
+    secrets:
+      GITOPS_TOKEN:
+        required: true
+
+  # Manual execution is used for production promotion.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, for example v1.2.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-${{ inputs.target || 'prod' }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+  # Manual executions default to production.
+  TARGET: ${{ inputs.target || 'prod' }}
+
+jobs:
+
+  promote:
+    name: Promote to ${{ inputs.target || 'prod' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      # Always modify the latest desired state from main.
+      - name: Checkout GitOps configuration
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN }}
+
+      - name: Validate promotion request
+        env:
+          GH_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version"
+            exit 1
+          fi
+
+          if [[ "$TARGET" != "dev" && "$TARGET" != "prod" ]]; then
+            echo "Invalid environment"
+            exit 1
+          fi
+
+          # Only published GitHub releases can be promoted.
+          gh release view "$VERSION"
+
+          echo "CHART_VERSION=${VERSION#v}" \
+            >> "$GITHUB_ENV"
+
+      # Production must use a version already selected
+      # for the development environment.
+      - name: Verify development version
+        if: env.TARGET == 'prod'
+        run: |
+          grep -Fqx \
+            "    targetRevision: \"$CHART_VERSION\"" \
+            argocd/apps/dev.yaml
+
+      - name: Update desired state
+        run: |
+          mkdir -p argocd/apps
+
+          FILE="argocd/apps/$TARGET.yaml"
+
+          # Create the Application from a template
+          # during the first promotion.
+          if [[ ! -f "$FILE" ]]; then
+            cp "argocd/templates/$TARGET.yaml" "$FILE"
+          fi
+
+          # Update the desired Helm chart version.
+          sed -i -E \
+            "s/^([[:space:]]*targetRevision:).*/\1 \"$CHART_VERSION\"/" \
+            "$FILE"
+
+          git diff -- "$FILE"
+
+      - name: Create GitOps pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+        run: |
+          BRANCH="gitops/promote-$TARGET-$VERSION-$GITHUB_RUN_ID"
+
+          git config user.name "quakewatch-release-bot"
+          git config user.email "quakewatch-release-bot@users.noreply.github.com"
+
+          git switch -c "$BRANCH"
+
+          git add "argocd/apps/$TARGET.yaml"
+
+          # Avoid creating empty promotion commits.
+          if git diff --cached --quiet; then
+            echo "Requested version is already configured"
+            exit 0
+          fi
+
+          git commit -m "deploy($TARGET): promote QuakeWatch $VERSION"
+
+          git push origin "$BRANCH"
+
+          PR_URL=$(gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Deploy QuakeWatch $VERSION to $TARGET" \
+            --body "Promote published Helm chart $CHART_VERSION to $TARGET.")
+
+          echo "Promotion pull request: $PR_URL"
+
+          # Development promotion can merge automatically
+          # after required checks pass.
+          if [[ "$TARGET" == "dev" ]]; then
+            gh pr merge "$PR_URL" --auto --squash
+          fi
+
+          # Production PRs remain open for human review.
